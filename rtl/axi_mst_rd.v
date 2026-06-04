@@ -176,10 +176,12 @@ module axi_mst_rd #(
                 default: rd_total <= rd_total;
             endcase
 
-            // R burst lock
+            // R burst lock: engage as soon as a beat is presented (m_rvalid),
+            // not only after acceptance, so the selected target and R payload
+            // stay stable while m_rvalid is held and m_rready is low.
             if (last_fire)
                 r_locked <= 1'b0;
-            else if (beat_fire && !r_locked) begin
+            else if (m_rvalid && !r_locked) begin
                 r_locked  <= 1'b1;
                 r_lock_oh <= r_grant;
             end

@@ -59,11 +59,29 @@ module axi_slv_rd #(
     wire [N_M-1:0] ar_grant;
     wire           ar_gv;
 
+    // Hold the granted master while the AR is presented but not yet accepted,
+    // so s_arid/s_araddr/... stay stable under asserted s_arvalid (AXI rule).
+    reg            ar_hold_v;
+    reg  [N_M-1:0] ar_hold_oh;
+    wire [N_M-1:0] ar_req_eff = ar_hold_v ? ar_hold_oh : sr_ar_req;
+
     axi_rr_arbiter #(.N(N_M)) u_aarb (
         .aclk(aclk), .aresetn(aresetn),
-        .req(sr_ar_req), .update(s_arvalid & s_arready),
+        .req(ar_req_eff), .update(s_arvalid & s_arready),
         .grant(ar_grant), .grant_valid(ar_gv)
     );
+
+    always @(posedge aclk or negedge aresetn) begin
+        if (!aresetn) begin
+            ar_hold_v  <= 1'b0;
+            ar_hold_oh <= {N_M{1'b0}};
+        end else if (s_arvalid && s_arready) begin
+            ar_hold_v  <= 1'b0;
+        end else if (s_arvalid && !ar_hold_v) begin
+            ar_hold_v  <= 1'b1;
+            ar_hold_oh <= ar_grant;
+        end
+    end
 
     integer gi;
     reg [IDX_W-1:0] gm;
@@ -90,5 +108,5 @@ module axi_slv_rd #(
     assign sr_r_data  = s_rdata;
     assign sr_r_resp  = s_rresp;
     assign sr_r_last  = s_rlast;
-    assign s_rready   = |(r_route & sr_r_ready);
+    assign s_rready   = s_rvalid & |(r_route & sr_r_ready);
 endmodule

@@ -89,11 +89,29 @@ module axi_slv_wr #(
     wire [N_M-1:0] aw_grant;
     wire           aw_gv;
 
+    // Hold the granted master while the AW is presented but not yet accepted,
+    // so s_awid/s_awaddr/... stay stable and the correct source goes to WSRC.
+    reg            aw_hold_v;
+    reg  [N_M-1:0] aw_hold_oh;
+    wire [N_M-1:0] aw_req_eff = aw_hold_v ? aw_hold_oh : sw_aw_req;
+
     axi_rr_arbiter #(.N(N_M)) u_awarb (
         .aclk(aclk), .aresetn(aresetn),
-        .req(sw_aw_req), .update(s_awvalid & s_awready),
+        .req(aw_req_eff), .update(s_awvalid & s_awready),
         .grant(aw_grant), .grant_valid(aw_gv)
     );
+
+    always @(posedge aclk or negedge aresetn) begin
+        if (!aresetn) begin
+            aw_hold_v  <= 1'b0;
+            aw_hold_oh <= {N_M{1'b0}};
+        end else if (s_awvalid && s_awready) begin
+            aw_hold_v  <= 1'b0;
+        end else if (s_awvalid && !aw_hold_v) begin
+            aw_hold_v  <= 1'b1;
+            aw_hold_oh <= aw_grant;
+        end
+    end
 
     integer gi;
     reg [IDX_W-1:0] gm;
@@ -142,7 +160,7 @@ module axi_slv_wr #(
     assign sw_b_valid = b_route & {N_M{s_bvalid}};
     assign sw_b_id    = s_bid[MID_W-1:0];
     assign sw_b_resp  = s_bresp;
-    assign s_bready   = |(b_route & sw_b_ready);
+    assign s_bready   = s_bvalid & |(b_route & sw_b_ready);
 
     // ---------------- FIFO state ----------------
     always @(posedge aclk or negedge aresetn) begin
