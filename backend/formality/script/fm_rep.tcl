@@ -1,7 +1,8 @@
 ###############################################################################
-# Representative Formality equivalence: RTL (golden) vs the lsi_10k netlist from
-# script/dc_rep.tcl. Uses the DC-generated SVF. The GSMC13 sign-off uses
-# script/fm_dct.tcl once the PDK is provided. Run from backend/formality:
+# Representative Formality equivalence: RTL (golden) vs the SMIC 55nm LL netlist
+# from script/dc_rep.tcl (SS 1.08V 125C setup corner). Uses the DC-generated SVF.
+# The GSMC13 sign-off uses script/fm_dct.tcl once the PDK is provided. Run from
+# backend/formality:
 #   <compat> fm_shell -f script/fm_rep.tcl
 ###############################################################################
 set TOP       axi_interconnect
@@ -13,14 +14,14 @@ set NETLIST   $DCT/outputs/$TOP.netlist.v
 sh rm -rf rpt_rep
 sh mkdir -p rpt_rep
 
-set_host_options -max_cores 2
+set_host_options -max_cores 1
 set_app_var synopsys_auto_setup      true
 set sh_new_variable_message          false
 set hdlin_unresolved_modules         black_box
 set verification_failing_point_limit 999
 
 set_svf $DCT/outputs/$TOP.svf
-read_db $SYN_LIB/lsi_10k.db
+read_db /home/public/PDK/SMIC55LL/Stdcell/SCC55NLL_HS_ECO_RVT_V2p0a/liberty/1.2v/scc55nll_hs_eco_rvt_ss_v1p08_125c_basic.db
 
 # golden = RTL
 read_verilog -container r -libname WORK $RTL_FILES

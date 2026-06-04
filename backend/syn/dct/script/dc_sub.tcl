@@ -1,6 +1,6 @@
 ###############################################################################
 # Representative standalone synthesis of one leaf module (axi_rr_arbiter) on the
-# bundled lsi_10k sample library. Purpose: produce a small netlist+SVF so that
+# SMIC 55nm LL library (SS 1.08V 125C). Purpose: produce a small netlist+SVF so
 # Formality can complete a full RTL==netlist equivalence proof quickly in the
 # proot/compat sandbox (where FM's multicore solver helper cannot spawn and the
 # full 128-bit top is impractically slow). Run from backend/syn/dct:
@@ -9,9 +9,11 @@
 set TOP     axi_rr_arbiter
 set RTLDIR  /home/yanggl/code/axi/rtl
 set SYN_LIB /home/public/app/synopsys/syn/O-2018.06-SP1/libraries/syn
+set STD_DIR /home/public/PDK/SMIC55LL/Stdcell/SCC55NLL_HS_ECO_RVT_V2p0a/liberty/1.2v
+set STD_DB  scc55nll_hs_eco_rvt_ss_v1p08_125c_basic.db
 
-set search_path       [concat $search_path $SYN_LIB $RTLDIR]
-set target_library    [list lsi_10k.db]
+set search_path       [concat $search_path $SYN_LIB $STD_DIR $RTLDIR]
+set target_library    [list $STD_DB]
 set synthetic_library [list dw_foundation.sldb]
 set link_library      [concat "*" $target_library $synthetic_library]
 

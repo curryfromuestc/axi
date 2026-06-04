@@ -1,6 +1,6 @@
 ###############################################################################
 # Representative Formality equivalence on one leaf module (axi_rr_arbiter):
-# RTL (golden) vs the lsi_10k netlist from script/dc_sub.tcl. Single-core
+# RTL (golden) vs the SMIC 55nm LL netlist from script/dc_sub.tcl. Single-core
 # (-max_cores 1) so it does not depend on FM's multicore solver helper, which
 # cannot spawn in the proot/compat sandbox. This completes a full RTL==netlist
 # proof to demonstrate the DC->FM equivalence flow end-to-end. Run from
@@ -22,7 +22,7 @@ set_app_var synopsys_auto_setup true
 set sh_new_variable_message      false
 
 set_svf $DCT/sub_outputs/$TOP.svf
-read_db $SYN_LIB/lsi_10k.db
+read_db /home/public/PDK/SMIC55LL/Stdcell/SCC55NLL_HS_ECO_RVT_V2p0a/liberty/1.2v/scc55nll_hs_eco_rvt_ss_v1p08_125c_basic.db
 
 read_verilog -container r -libname WORK $RTL
 set_top r:/WORK/$TOP
