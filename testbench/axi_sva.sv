@@ -145,6 +145,8 @@ module axi_sva_err (
 );
     a_arq_bound: assert property (@(posedge aclk) disable iff(!aresetn) arq_cnt <= 7'd64);
     a_awq_bound: assert property (@(posedge aclk) disable iff(!aresetn) awq_cnt <= 7'd64);
+    // every completed W burst awaiting B keeps its AW queued -> wlast_avail <= awq_cnt
+    a_wl_le_awq: assert property (@(posedge aclk) disable iff(!aresetn) wlast_avail <= awq_cnt);
     a_err_reset: assert property (@(posedge aclk) (!aresetn) |=>
         (arq_cnt == 7'd0 && awq_cnt == 7'd0 && wlast_avail == 7'd0));
 endmodule

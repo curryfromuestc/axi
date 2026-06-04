@@ -13,7 +13,7 @@ inter.vpd
 
 # ---- Coverage ----
 *.vdb/
-urgReport/
+urg*/
 *.cm
 
 # ---- Waveforms / Verdi ----

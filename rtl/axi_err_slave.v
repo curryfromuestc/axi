@@ -114,9 +114,11 @@ module axi_err_slave #(
     wire aw_fire = s_awvalid && s_awready;
 
     assign s_wready = 1'b1;                      // always swallow W (never hang)
-    wire w_last_fire = s_wvalid && s_wready && s_wlast;
+    wire w_last_fire = s_wvalid && s_wlast;     // s_wready is constantly 1
 
-    assign s_bvalid = !awq_empty && (wlast_avail != {CNT_W{1'b0}});
+    // wlast_avail counts completed W bursts whose AW is still queued (wlast_avail <= awq_cnt),
+    // so wlast_avail != 0 already implies the AW queue is non-empty.
+    assign s_bvalid = (wlast_avail != {CNT_W{1'b0}});
     assign s_bid    = awq_id[awq_head];
     assign s_bresp  = DECERR;
     wire b_fire = s_bvalid && s_bready;

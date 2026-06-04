@@ -41,7 +41,7 @@ module axi_rr_arbiter #(
     always @(posedge aclk or negedge aresetn) begin
         if (!aresetn)
             base_mask <= {N{1'b1}};
-        else if (update && grant_valid)
+        else if (update)               // callers assert update only with a valid grant
             base_mask <= next_mask;
     end
 endmodule

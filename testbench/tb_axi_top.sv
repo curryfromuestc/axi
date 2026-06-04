@@ -32,6 +32,7 @@ module tb_axi_top;
     // by exactly one process -> no flicker while a txn is held inside a driver)
     int wpush [N_M]; int wdone [N_M];
     int rpush [N_M]; int rdone [N_M];
+    bit force_block = 1'b0;  // when set, hold B/R READY low to build up outstanding to MAX_OT
 
     // ---------------- master-side signals ----------------
     reg  [N_M*MID_W-1:0]  m_awid;  reg [N_M*ADDR_W-1:0] m_awaddr;
@@ -125,6 +126,8 @@ module tb_axi_top;
         logic [ADDR_W-1:0] addr;
         logic [7:0]        len;
         logic [7:0]        beat;
+        logic [2:0]        size;
+        logic [1:0]        burst;
     } cmd_t;
 
     cmd_t b_expect [N_M][$];           // per master, awaiting B (issue order)
@@ -145,6 +148,8 @@ module tb_axi_top;
                     c.addr   = m_awaddr[gm*ADDR_W +: ADDR_W];
                     c.len    = m_awlen[gm*8 +: 8];
                     c.beat   = 0;
+                    c.size   = m_awsize[gm*3 +: 3];
+                    c.burst  = m_awburst[gm*2 +: 2];
                     w_track[gm].push_back(c);
                     b_expect[gm].push_back(c);
                 end
@@ -156,7 +161,7 @@ module tb_axi_top;
                     end else begin
                         cmd_t c; int k, i; logic [DATA_W-1:0] d;
                         c = w_track[gm][0];
-                        if (c.mapped) begin
+                        if (c.mapped && c.size == 3'd4 && c.burst == 2'b01) begin
                             k = gkey(c.tgt, c.addr + (c.beat << 4));
                             d = gwr.exists(k) ? gold[k] : '0;
                             for (i = 0; i < STRB_W; i = i + 1)
@@ -200,6 +205,8 @@ module tb_axi_top;
                     c.addr   = m_araddr[gm*ADDR_W +: ADDR_W];
                     c.len    = m_arlen[gm*8 +: 8];
                     c.beat   = 0;
+                    c.size   = m_arsize[gm*3 +: 3];
+                    c.burst  = m_arburst[gm*2 +: 2];
                     rd_track[gm][id].push_back(c);
                 end
                 // R beat -> check
@@ -215,7 +222,12 @@ module tb_axi_top;
                             $display("[FAIL] m%0d R resp got %b exp %b (tgt %0d) @%0t",
                                      gm, m_rresp[gm*2 +: 2], exp, c.tgt, $time); errors++;
                         end
-                        if (c.mapped) begin
+                        if (!c.mapped) begin
+                            if (m_rdata[gm*DATA_W +: DATA_W] !== {DATA_W{1'b0}}) begin
+                                $display("[FAIL] m%0d DECERR R data nonzero %h @%0t",
+                                         gm, m_rdata[gm*DATA_W +: DATA_W], $time); errors++;
+                            end
+                        end else if (c.size == 3'd4 && c.burst == 2'b01) begin
                             k = gkey(c.tgt, c.addr + (c.beat << 4));
                             if (gwr.exists(k)) begin
                                 expd = gold[k];
@@ -224,11 +236,6 @@ module tb_axi_top;
                                              gm, c.beat, m_rdata[gm*DATA_W +: DATA_W], expd, $time);
                                     errors++;
                                 end
-                            end
-                        end else begin
-                            if (m_rdata[gm*DATA_W +: DATA_W] !== {DATA_W{1'b0}}) begin
-                                $display("[FAIL] m%0d DECERR R data nonzero %h @%0t",
-                                         gm, m_rdata[gm*DATA_W +: DATA_W], $time); errors++;
                             end
                         end
                         if (m_rlast[gm] !== (c.beat == c.len)) begin
@@ -246,9 +253,10 @@ module tb_axi_top;
 
     // ---------------- per-master BFM channel queues ----------------
     typedef struct {
-        bit [ADDR_W-1:0] addr; bit [MID_W-1:0] id; bit [7:0] len; bit [1:0] burst; bit [31:0] seed;
+        bit [ADDR_W-1:0] addr; bit [MID_W-1:0] id; bit [7:0] len; bit [1:0] burst;
+        bit [2:0] size; bit [STRB_W-1:0] strb; bit [31:0] seed;
     } wtxn_t;
-    typedef struct { bit [ADDR_W-1:0] addr; bit [MID_W-1:0] id; bit [7:0] len; bit [1:0] burst; } rtxn_t;
+    typedef struct { bit [ADDR_W-1:0] addr; bit [MID_W-1:0] id; bit [7:0] len; bit [1:0] burst; bit [2:0] size; } rtxn_t;
 
     wtxn_t aw_q [N_M][$];   // pending AW
     wtxn_t wd_q [N_M][$];   // pending W (after AW accepted)
@@ -276,6 +284,7 @@ module tb_axi_top;
                         m_awaddr[gm*ADDR_W +: ADDR_W] = t.addr;
                         m_awlen[gm*8 +: 8] = t.len;
                         m_awburst[gm*2 +: 2] = t.burst;
+                        m_awsize[gm*3 +: 3] = t.size;
                         m_awvalid[gm] = 1'b1;
                         @(posedge aclk); while (!m_awready[gm]) @(posedge aclk);
                         @(negedge aclk); m_awvalid[gm] = 1'b0;
@@ -296,7 +305,7 @@ module tb_axi_top;
                         for (b = 0; b <= t.len; b = b + 1) begin
                             @(negedge aclk);
                             m_wdata[gm*DATA_W +: DATA_W] = wdat(t.seed, b);
-                            m_wstrb[gm*STRB_W +: STRB_W] = {STRB_W{1'b1}};
+                            m_wstrb[gm*STRB_W +: STRB_W] = t.strb;
                             m_wlast[gm] = (b == t.len);
                             m_wvalid[gm] = 1'b1;
                             @(posedge aclk); while (!m_wready[gm]) @(posedge aclk);
@@ -320,6 +329,7 @@ module tb_axi_top;
                         m_araddr[gm*ADDR_W +: ADDR_W] = t.addr;
                         m_arlen[gm*8 +: 8] = t.len;
                         m_arburst[gm*2 +: 2] = t.burst;
+                        m_arsize[gm*3 +: 3] = t.size;
                         m_arvalid[gm] = 1'b1;
                         @(posedge aclk); while (!m_arready[gm]) @(posedge aclk);
                         @(negedge aclk); m_arvalid[gm] = 1'b0;
@@ -332,8 +342,8 @@ module tb_axi_top;
                 @(posedge aresetn);
                 forever begin
                     @(posedge aclk);
-                    m_bready[gm] <= ($urandom % 5 != 0);
-                    m_rready[gm] <= ($urandom % 5 != 0);
+                    m_bready[gm] <= force_block ? 1'b0 : ($urandom % 5 != 0);
+                    m_rready[gm] <= force_block ? 1'b0 : ($urandom % 5 != 0);
                 end
             end
         end
@@ -366,14 +376,17 @@ module tb_axi_top;
     endfunction
 
     integer seedctr;
-    task automatic push_write(input int m, input logic [ADDR_W-1:0] a,
-                              input logic [MID_W-1:0] id, input logic [7:0] len);
-        wtxn_t t; t.addr=a; t.id=id; t.len=len; t.burst=2'b01; t.seed=seedctr; seedctr++;
+    task automatic push_write(input int m, input logic [ADDR_W-1:0] a, input logic [MID_W-1:0] id,
+                              input logic [7:0] len, input logic [2:0] size=3'd4,
+                              input logic [1:0] burst=2'b01, input logic [STRB_W-1:0] strb={STRB_W{1'b1}});
+        wtxn_t t; t.addr=a; t.id=id; t.len=len; t.burst=burst; t.size=size; t.strb=strb;
+        t.seed=seedctr; seedctr++;
         aw_q[m].push_back(t); wpush[m] = wpush[m] + 1;
     endtask
-    task automatic push_read(input int m, input logic [ADDR_W-1:0] a,
-                             input logic [MID_W-1:0] id, input logic [7:0] len);
-        rtxn_t t; t.addr=a; t.id=id; t.len=len; t.burst=2'b01; ar_q[m].push_back(t); rpush[m] = rpush[m] + 1;
+    task automatic push_read(input int m, input logic [ADDR_W-1:0] a, input logic [MID_W-1:0] id,
+                             input logic [7:0] len, input logic [2:0] size=3'd4, input logic [1:0] burst=2'b01);
+        rtxn_t t; t.addr=a; t.id=id; t.len=len; t.burst=burst; t.size=size;
+        ar_q[m].push_back(t); rpush[m] = rpush[m] + 1;
     endtask
 
     // random legal batch (write then read the same addresses)
@@ -429,6 +442,93 @@ module tb_axi_top;
             push_write(m, mk_err_addr(m, 0, 0), 4'd2, 8'd1);
         end
         wait_drain();
+
+        // directed: burst-type x length x size coverage (structural pages 32+)
+        begin int sz;
+            for (sz = 0; sz <= 4; sz = sz + 1) begin
+                push_write(0, mk_addr(0,0,32+sz,0), 4'd1, 8'd0,   sz[2:0], 2'b01);
+                push_write(0, mk_addr(0,0,33+sz,0), 4'd1, 8'd1,   sz[2:0], 2'b01);
+                push_write(1, mk_addr(1,1,32+sz,0), 4'd1, 8'd15,  sz[2:0], 2'b01);
+                push_write(1, mk_addr(1,1,40+sz,0), 4'd1, 8'd255, sz[2:0], 2'b01);
+                push_write(2, mk_addr(2,2,32+sz,0), 4'd1, 8'd1,   sz[2:0], 2'b10);
+                push_write(2, mk_addr(2,2,33+sz,0), 4'd1, 8'd3,   sz[2:0], 2'b10);
+                push_write(3, mk_addr(3,3,32+sz,0), 4'd1, 8'd7,   sz[2:0], 2'b10);
+                push_write(3, mk_addr(3,3,40+sz,0), 4'd1, 8'd15,  sz[2:0], 2'b10);
+            end
+            wait_drain();
+            for (sz = 0; sz <= 4; sz = sz + 1) begin
+                push_read (0, mk_addr(0,0,32+sz,0), 4'd1, 8'd0,   sz[2:0], 2'b01);
+                push_read (0, mk_addr(0,0,33+sz,0), 4'd1, 8'd1,   sz[2:0], 2'b01);
+                push_read (1, mk_addr(1,1,32+sz,0), 4'd1, 8'd15,  sz[2:0], 2'b01);
+                push_read (1, mk_addr(1,1,40+sz,0), 4'd1, 8'd255, sz[2:0], 2'b01);
+                push_read (2, mk_addr(2,2,32+sz,0), 4'd1, 8'd1,   sz[2:0], 2'b10);
+                push_read (2, mk_addr(2,2,33+sz,0), 4'd1, 8'd3,   sz[2:0], 2'b10);
+                push_read (3, mk_addr(3,3,32+sz,0), 4'd1, 8'd7,   sz[2:0], 2'b10);
+                push_read (3, mk_addr(3,3,40+sz,0), 4'd1, 8'd15,  sz[2:0], 2'b10);
+            end
+            wait_drain();
+        end
+
+        // directed: 4 masters contend for ONE slave (concurrency 2/3/4)
+        begin int mm;
+            for (mm = 0; mm < N_M; mm = mm + 1) push_write(mm, mk_addr(1, mm, 0, mm), mm[3:0], 8'd7);
+            wait_drain();
+            for (mm = 0; mm < N_M; mm = mm + 1) push_read (mm, mk_addr(1, mm, 0, mm), mm[3:0], 8'd7);
+            wait_drain();
+        end
+
+        // directed: same-id interlock (page 1 unwritten -> structural) + active-slave switch
+        begin
+            push_read (0, mk_addr(0,0,1,0), 4'd5, 8'd3);
+            push_read (0, mk_addr(0,0,1,4), 4'd5, 8'd3);   // same id, same slave -> concurrent
+            push_read (0, mk_addr(1,0,1,0), 4'd5, 8'd1);   // same id, different slave -> interlock
+            wait_drain();
+            push_write(1, mk_addr(0,1,1,0), 4'd6, 8'd1);
+            push_write(1, mk_addr(2,1,1,0), 4'd6, 8'd1);   // active-slave switch (S0 -> S2)
+            wait_drain();
+        end
+
+        // directed: outstanding full (> MAX_OT to one slave, single id)
+        begin int i, mm;
+            // reads: block R, fill each master's read outstanding to MAX_OT (rd_total==16)
+            force_block = 1'b1;
+            for (mm = 0; mm < N_M; mm = mm + 1)
+                for (i = 0; i < 18; i = i + 1) push_read(mm, mk_addr(mm, mm, 2, i), 4'd0, 8'd1);
+            repeat (400) @(posedge aclk);
+            force_block = 1'b0;
+            wait_drain();
+            // writes: block B, fill each master's write outstanding to MAX_OT (wr_cnt==16)
+            force_block = 1'b1;
+            for (mm = 0; mm < N_M; mm = mm + 1)
+                for (i = 0; i < 18; i = i + 1) push_write(mm, mk_addr(mm, mm, 2, i), 4'd0, 8'd1);
+            repeat (400) @(posedge aclk);
+            force_block = 1'b0;
+            wait_drain();
+        end
+
+        // directed: full-width INCR with partial strobe (data-checked); drain W before R
+        begin
+            push_write(0, mk_addr(0,0,3,0), 4'd2, 8'd0, 3'd4, 2'b01, 16'h00FF);
+            wait_drain();
+            push_read (0, mk_addr(0,0,3,0), 4'd2, 8'd0);
+            wait_drain();
+        end
+
+        // directed: fill error-slave AR/AW queues (force_block + many unmapped accesses)
+        begin int i, mm;
+            force_block = 1'b1;
+            for (mm = 0; mm < N_M; mm = mm + 1)
+                for (i = 0; i < 18; i = i + 1) push_read(mm, mk_err_addr(mm, 0, i), 4'd1, 8'd1);
+            repeat (400) @(posedge aclk);
+            force_block = 1'b0;
+            wait_drain();
+            force_block = 1'b1;
+            for (mm = 0; mm < N_M; mm = mm + 1)
+                for (i = 0; i < 18; i = i + 1) push_write(mm, mk_err_addr(mm, 0, i), 4'd1, 8'd1);
+            repeat (400) @(posedge aclk);
+            force_block = 1'b0;
+            wait_drain();
+        end
 
         // phased random regression
         for (k = 0; k < 20; k = k + 1) begin

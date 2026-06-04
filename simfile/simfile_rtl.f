@@ -4,3 +4,4 @@
 testbench/axi_slave_model.sv
 testbench/tb_axi_top.sv
 testbench/axi_sva.sv
+testbench/axi_coverage.sv
