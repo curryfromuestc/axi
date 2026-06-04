@@ -108,7 +108,6 @@ module axi_err_slave #(
     reg  [CNT_W-1:0] wlast_avail;   // completed W bursts awaiting a B
 
     wire awq_full  = (awq_cnt == DEPTH[CNT_W-1:0]);
-    wire awq_empty = (awq_cnt == {CNT_W{1'b0}});
 
     assign s_awready = !awq_full;
     wire aw_fire = s_awvalid && s_awready;

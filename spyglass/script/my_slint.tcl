@@ -50,6 +50,10 @@ if {$top_name ne ""} {
     set_option top $top_name
 }
 
+# project lint waivers (with written rationale)
+set waiver_file [file join $script_dir lint_waivers.tcl]
+if {[file exists $waiver_file]} { source $waiver_file }
+
 # 设置 Goal 并运行
 current_goal $goal
 run_goal

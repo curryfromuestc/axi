@@ -122,12 +122,11 @@ module axi_mst_wr #(
 
     // ---------------- B return mux ----------------
     wire [T-1:0] b_grant;
-    wire         b_gv;
 
     axi_rr_arbiter #(.N(T)) u_barb (
         .aclk(aclk), .aresetn(aresetn),
         .req(mw_b_valid), .update(m_bvalid & m_bready),
-        .grant(b_grant), .grant_valid(b_gv)
+        .grant(b_grant), .grant_valid()
     );
 
     integer bi;

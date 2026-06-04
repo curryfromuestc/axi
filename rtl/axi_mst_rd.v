@@ -114,7 +114,6 @@ module axi_mst_rd #(
 
     wire [T-1:0] arb_req_r = r_locked ? r_lock_oh : mr_r_valid;
     wire [T-1:0] r_grant;
-    wire         r_gv;
 
     // index of granted target (one-hot -> index)
     integer gi;
@@ -139,7 +138,7 @@ module axi_mst_rd #(
     axi_rr_arbiter #(.N(T)) u_rarb (
         .aclk(aclk), .aresetn(aresetn),
         .req(arb_req_r), .update(last_fire),
-        .grant(r_grant), .grant_valid(r_gv)
+        .grant(r_grant), .grant_valid()
     );
 
     // retiring id (id of the burst whose last beat fires)

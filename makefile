@@ -166,7 +166,7 @@ fm_apr: ${RUN_DIR_FM}
 
 dc_link:
 	cp ./rtl/frontend_file.list ./backend/rel/rtl.lis
-	cat `more ./backend/rel/rtl.lis` > ./backend/rel/$(TOP).v
+	cat `cat ./backend/rel/rtl.lis` > ./backend/rel/$(TOP).v
 	@echo "./backend/rel/$(TOP).v" > ./backend/rel/spyglass_rel.f
 	$(MAKE) spyglass TOP=$(TOP) SPYGLASS_TOP=$(TOP) SPYGLASS_FILELIST=./backend/rel/spyglass_rel.f SPYGLASS_PROJECT=rel_lint SPYGLASS_LOG=./log/spyglass/rel_spyglass.log
 
