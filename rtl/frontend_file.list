@@ -1,0 +1,8 @@
+./rtl/axi_addr_decoder.v
+./rtl/axi_err_slave.v
+./rtl/axi_interconnect.v
+./rtl/axi_mst_rd.v
+./rtl/axi_mst_wr.v
+./rtl/axi_rr_arbiter.v
+./rtl/axi_slv_rd.v
+./rtl/axi_slv_wr.v

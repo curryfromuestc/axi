@@ -1,7 +1,8 @@
 # ---- Simulation (VCS) ----
 csrc/
-simv
-simv.daidir/
+simv*
+AN.DB/
+64/
 *.daidir/
 ucli.key
 vc_hdrs.h
@@ -54,3 +55,21 @@ backend/rel/spyglass_rel.f
 # ---- Brainstorm companion / scratch ----
 .superpowers/
 .humanize/
+
+# ---- Backend: DC topographical run-dir scratch ----
+backend/syn/dct/mw/
+backend/syn/dct/alib*/
+backend/syn/dct/.DC_log*
+backend/syn/dct/dc.log
+backend/syn/dct/*.svf
+backend/syn/dct/*.syn
+backend/syn/dct/*.pvl
+backend/syn/dct/*.mr
+backend/syn/dct/*.html
+backend/syn/dct/lib/
+backend/syn/dct/MODULE_ALL.v
+
+# ---- Backend: Formality run-dir scratch ----
+backend/formality/*.svf
+backend/formality/fm_shell_command.log
+backend/formality/formality.log
