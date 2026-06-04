@@ -73,3 +73,6 @@ backend/syn/dct/MODULE_ALL.v
 backend/formality/*.svf
 backend/formality/fm_shell_command.log
 backend/formality/formality.log
+
+# ---- FSDB checker build artifact ----
+tools/fsdb_check/fsdb_axi_check
