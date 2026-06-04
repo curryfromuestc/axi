@@ -13,12 +13,13 @@ module axi_cov_top #(
     parameter ADDR_W = 32, parameter MID_W = 4, parameter N_M = 4, parameter N_S = 4
 ) (
     input aclk, input aresetn,
-    input [N_M*ADDR_W-1:0] m_awaddr, input [N_M*8-1:0] m_awlen, input [N_M*3-1:0] m_awsize,
-    input [N_M*2-1:0] m_awburst, input [N_M-1:0] m_awvalid, input [N_M-1:0] m_awready,
-    input [N_M*ADDR_W-1:0] m_araddr, input [N_M*8-1:0] m_arlen, input [N_M*3-1:0] m_arsize,
-    input [N_M*2-1:0] m_arburst, input [N_M-1:0] m_arvalid, input [N_M-1:0] m_arready,
-    input [N_M*2-1:0] m_bresp, input [N_M-1:0] m_bvalid, input [N_M-1:0] m_bready,
-    input [N_M*2-1:0] m_rresp, input [N_M-1:0] m_rlast, input [N_M-1:0] m_rvalid, input [N_M-1:0] m_rready,
+    input [N_M*MID_W-1:0] m_awid, input [N_M*ADDR_W-1:0] m_awaddr, input [N_M*8-1:0] m_awlen,
+    input [N_M*3-1:0] m_awsize, input [N_M*2-1:0] m_awburst, input [N_M-1:0] m_awvalid, input [N_M-1:0] m_awready,
+    input [N_M*MID_W-1:0] m_arid, input [N_M*ADDR_W-1:0] m_araddr, input [N_M*8-1:0] m_arlen,
+    input [N_M*3-1:0] m_arsize, input [N_M*2-1:0] m_arburst, input [N_M-1:0] m_arvalid, input [N_M-1:0] m_arready,
+    input [N_M*MID_W-1:0] m_bid, input [N_M*2-1:0] m_bresp, input [N_M-1:0] m_bvalid, input [N_M-1:0] m_bready,
+    input [N_M*MID_W-1:0] m_rid, input [N_M*2-1:0] m_rresp, input [N_M-1:0] m_rlast,
+    input [N_M-1:0] m_rvalid, input [N_M-1:0] m_rready,
     input [N_M-1:0] m_wvalid, input [N_M-1:0] m_wready
 );
     localparam ERR = N_S;
@@ -26,16 +27,15 @@ module axi_cov_top #(
         if (a[31:24] <= 8'h03) return a[31:24]; else return ERR;
     endfunction
 
-    covergroup cg_req with function sample(int tgt, int rw, bit [7:0] len, bit [2:0] size, bit [1:0] burst);
+    covergroup cg_req with function sample(int mst, int tgt, int rw, bit [7:0] len, bit [2:0] size, bit [1:0] burst);
+        cp_mst:  coverpoint mst   { bins m[] = {[0:N_M-1]}; }
         cp_tgt:  coverpoint tgt   { bins s0={0}; bins s1={1}; bins s2={2}; bins s3={3}; bins err={ERR}; }
         cp_rw:   coverpoint rw    { bins rd={0}; bins wr={1}; }
         cp_len:  coverpoint len   { bins l1={0}; bins l2={1}; bins l16={15}; bins l256={255}; bins mid=default; }
         cp_size: coverpoint size  { bins b1={0}; bins b2={1}; bins b4={2}; bins b8={3}; bins b16={4}; }
         cp_brst: coverpoint burst { bins incr={2'b01}; bins wrap={2'b10}; }
-        x_route: cross cp_tgt, cp_rw;
+        x_mst_route: cross cp_mst, cp_tgt, cp_rw;   // 4x4 master-slave pairs + err, read & write
         x_blsz:  cross cp_brst, cp_len, cp_size {
-            // WRAP bursts can only have 2/4/8/16 beats -> len 0 (l1) and len 255 (l256)
-            // are illegal for WRAP and therefore unreachable.
             ignore_bins wrap_illegal_len =
                 binsof(cp_brst.wrap) && (binsof(cp_len.l1) || binsof(cp_len.l256));
         }
@@ -44,6 +44,17 @@ module axi_cov_top #(
         cp_rw:   coverpoint rw   { bins rd={0}; bins wr={1}; }
         cp_resp: coverpoint resp { bins okay={2'b00}; bins decerr={2'b11}; }
         x_rr:    cross cp_rw, cp_resp;
+    endgroup
+    // route x response: which target produced which response code
+    covergroup cg_rrt with function sample(int tgt, bit [1:0] resp);
+        cp_tgt:  coverpoint tgt  { bins s0={0}; bins s1={1}; bins s2={2}; bins s3={3}; bins err={ERR}; }
+        cp_resp: coverpoint resp { bins okay={2'b00}; bins decerr={2'b11}; }
+        x_route_resp: cross cp_tgt, cp_resp {
+            // mapped slaves return OKAY; the error target returns DECERR (others unreachable)
+            ignore_bins mapped_decerr = (binsof(cp_tgt.s0)||binsof(cp_tgt.s1)||binsof(cp_tgt.s2)||binsof(cp_tgt.s3))
+                                        && binsof(cp_resp.decerr);
+            ignore_bins err_okay      = binsof(cp_tgt.err) && binsof(cp_resp.okay);
+        }
     endgroup
     covergroup cg_concur with function sample(int n);
         cp_n: coverpoint n { bins two={2}; bins three={3}; bins four={4}; }
@@ -54,20 +65,37 @@ module axi_cov_top #(
 
     cg_req    rq  = new();
     cg_resp   rsp = new();
+    cg_rrt    rrt = new();
     cg_concur cc  = new();
     cg_bp     bp  = new();
 
-    integer i, s, cnt;
+    // per-master target tracking for route x response (reads per id, writes in B order)
+    int rd_tgt_q [N_M][16][$];
+    int wr_tgt_q [N_M][$];
+
+    integer i, s, cnt; int t, id;
     always @(posedge aclk) if (aresetn) begin
         for (i = 0; i < N_M; i = i + 1) begin
-            if (m_arvalid[i] && m_arready[i])
-                rq.sample(dec(m_araddr[i*ADDR_W +: ADDR_W]), 0,
-                          m_arlen[i*8 +: 8], m_arsize[i*3 +: 3], m_arburst[i*2 +: 2]);
-            if (m_awvalid[i] && m_awready[i])
-                rq.sample(dec(m_awaddr[i*ADDR_W +: ADDR_W]), 1,
-                          m_awlen[i*8 +: 8], m_awsize[i*3 +: 3], m_awburst[i*2 +: 2]);
-            if (m_rvalid[i] && m_rready[i] && m_rlast[i]) rsp.sample(0, m_rresp[i*2 +: 2]);
-            if (m_bvalid[i] && m_bready[i])               rsp.sample(1, m_bresp[i*2 +: 2]);
+            if (m_arvalid[i] && m_arready[i]) begin
+                t  = dec(m_araddr[i*ADDR_W +: ADDR_W]);
+                id = m_arid[i*MID_W +: MID_W];
+                rq.sample(i, t, 0, m_arlen[i*8 +: 8], m_arsize[i*3 +: 3], m_arburst[i*2 +: 2]);
+                rd_tgt_q[i][id].push_back(t);
+            end
+            if (m_awvalid[i] && m_awready[i]) begin
+                t = dec(m_awaddr[i*ADDR_W +: ADDR_W]);
+                rq.sample(i, t, 1, m_awlen[i*8 +: 8], m_awsize[i*3 +: 3], m_awburst[i*2 +: 2]);
+                wr_tgt_q[i].push_back(t);
+            end
+            if (m_rvalid[i] && m_rready[i] && m_rlast[i]) begin
+                rsp.sample(0, m_rresp[i*2 +: 2]);
+                id = m_rid[i*MID_W +: MID_W];
+                if (rd_tgt_q[i][id].size() > 0) rrt.sample(rd_tgt_q[i][id].pop_front(), m_rresp[i*2 +: 2]);
+            end
+            if (m_bvalid[i] && m_bready[i]) begin
+                rsp.sample(1, m_bresp[i*2 +: 2]);
+                if (wr_tgt_q[i].size() > 0) rrt.sample(wr_tgt_q[i].pop_front(), m_bresp[i*2 +: 2]);
+            end
             if (m_awvalid[i] && !m_awready[i]) bp.sample(0);
             if (m_wvalid[i]  && !m_wready[i])  bp.sample(1);
             if (m_bvalid[i]  && !m_bready[i])  bp.sample(2);
@@ -130,12 +158,12 @@ endmodule
 // ---- binds ----
 bind axi_interconnect axi_cov_top #(.ADDR_W(ADDR_W), .MID_W(MID_W), .N_M(N_M), .N_S(N_S)) u_cov_top (
     .aclk(aclk), .aresetn(aresetn),
-    .m_awaddr(m_awaddr), .m_awlen(m_awlen), .m_awsize(m_awsize), .m_awburst(m_awburst),
+    .m_awid(m_awid), .m_awaddr(m_awaddr), .m_awlen(m_awlen), .m_awsize(m_awsize), .m_awburst(m_awburst),
     .m_awvalid(m_awvalid), .m_awready(m_awready),
-    .m_araddr(m_araddr), .m_arlen(m_arlen), .m_arsize(m_arsize), .m_arburst(m_arburst),
+    .m_arid(m_arid), .m_araddr(m_araddr), .m_arlen(m_arlen), .m_arsize(m_arsize), .m_arburst(m_arburst),
     .m_arvalid(m_arvalid), .m_arready(m_arready),
-    .m_bresp(m_bresp), .m_bvalid(m_bvalid), .m_bready(m_bready),
-    .m_rresp(m_rresp), .m_rlast(m_rlast), .m_rvalid(m_rvalid), .m_rready(m_rready),
+    .m_bid(m_bid), .m_bresp(m_bresp), .m_bvalid(m_bvalid), .m_bready(m_bready),
+    .m_rid(m_rid), .m_rresp(m_rresp), .m_rlast(m_rlast), .m_rvalid(m_rvalid), .m_rready(m_rready),
     .m_wvalid(m_wvalid), .m_wready(m_wready)
 );
 bind axi_mst_rd axi_cov_mrd #(.N_S(N_S)) u_cov (
