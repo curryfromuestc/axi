@@ -76,3 +76,11 @@ backend/formality/formality.log
 
 # ---- FSDB checker build artifact ----
 tools/fsdb_check/fsdb_axi_check
+
+# ---- Backend representative synth/FM scratch ----
+backend/syn/dct/worklib/
+backend/syn/dct/outputs/
+backend/syn/dct/reports/
+backend/formality/rpt_rep/
+backend/formality/*.svf
+backend/formality/FM_WORK*/
