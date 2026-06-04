@@ -35,7 +35,7 @@
 | 突发类型 | INCR（2'b01）、WRAP（2'b10）|
 | 突发大小 | 最大 16B（`AxSIZE` ≤ 3'b100，`SIZE_W` = 3）|
 | outstanding | 支持，多笔未完成事务并存 |
-| 乱序 | 支持（不同 ID 跨从乱序）|
+| 乱序 | 读：不同 ID 跨从乱序；写：同主串行到单一活跃从（见 §8.2）|
 
 ### 2.1 地址映射
 
@@ -49,6 +49,14 @@
 | S3 | 0x0300_0000 | 0x03FF_FFFF |
 
 `addr[31:24] ∉ {0x00,0x01,0x02,0x03}` 为非法地址，命中内部错误响应器（§7）。基址与段宽参数化（见 §6）。
+
+### 2.2 输入合法性契约（假设主端 AXI 合法）
+
+互联假设外部主发出的事务 AXI 合法，对非法输入不保证行为（不额外做合法性 DECERR）：
+
+- 不使用 `FIXED`（仅 INCR/WRAP）；`AxSIZE ≤ 3'b100`(16B)；`WRAP` 拍数 ∈ {2,4,8,16}。
+- `WLAST` 与 `AWLEN` 一致（写数据拍数 = `AWLEN`+1）。
+- **突发不跨 4KB 边界**（AXI 规则）。由此自动保证不跨从段：最大突发 = 256×16B = 4KB，从段 16MB 为 4KB 对齐，故合法突发绝不跨从边界——互联只按起始地址选从即安全。验证侧加断言监控 4KB 跨越与上述合法性（针对激励）。
 
 ---
 
@@ -163,13 +171,15 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 
 > ID 扩展：从侧 `AxID = {master_idx[IDX_W-1:0], master_id[MID_W-1:0]}`。响应 `BID/RID` 按高 `IDX_W` 位解复用回主，剥前缀还原原始 `id`。
 
+> Verilog-2001 参数化纪律：无 `$clog2`，用常量函数或对固定 4×4 直接取 `IDX_W=2`；`SLV_BASE` 以独立 `parameter` 或扁平向量表达（避免不可移植的“参数数组用于端口位宽”）；`N_M=1` 致 `IDX_W=0` 等退化配置不在目标范围。固定 4×4 下这些均可静态确定。
+
 ---
 
 ## 7. 地址译码与错误响应
 
 ### 7.1 译码
 
-`axi_addr_decoder`（组合）：输入 `AxADDR`，对每个从比较 `AxADDR[ADDR_W-1 : SLV_ADDR_BITS]` 与 `SLV_BASE[i]` 对应高位；命中产生目标 one-hot；都不命中则置 Err 目标位。crossbar 内部目标空间为 `{S0..S(N_S-1), ERR}`，共 `N_S+1` 个。
+`axi_addr_decoder`（组合）：输入 `AxADDR`，对每个从比较 `AxADDR[ADDR_W-1 : SLV_ADDR_BITS]` 与 `SLV_BASE[i]` 对应高位；命中产生目标 one-hot；都不命中则置 Err 目标位。crossbar 内部目标空间为 `{S0..S(N_S-1), ERR}`，共 `N_S+1` 个。**Err 作为目标索引 `N_S`，与真实从同等参与 §8 的读按 ID 联锁与写单活跃从锁**（如同 ID 读“先 S0 后非法地址”也需串行化）。
 
 ### 7.2 错误响应器 `axi_err_slave`
 
@@ -177,6 +187,7 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 
 - **读**：接受 AR 后，返回 `ARLEN+1` 拍，`RDATA=0`、`RRESP=DECERR`，末拍 `RLAST=1`；`RID` 回原扩展 ID。
 - **写**：接受 AW 后，**吞完整笔 W 突发**（直到 `WLAST`），再回单拍 `BRESP=DECERR`，`BID` 回原扩展 ID。
+- **容量**：Err 响应器为 AR 维护 `{扩展ID, LEN}` 队列、为 AW 维护 `{扩展ID}` 队列，深度按可达上限 `N_M*MAX_OT`，B/R 按受理序返回；队列满则反压对应 `AxREADY`。
 
 > 约束：**绝不挂总线** —— 任何非法访问都必须有完整、合规的错误响应。
 
@@ -191,10 +202,10 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 - 读 outstanding 跟踪：以 `id` 为索引的小表 `rd[id] = {cnt, slave}`（表深 2^MID_W 或按 MAX_OT 实现）。
 - **按 ID 联锁**：对 `AR(id → s)`：
   - 若 `rd[id].cnt > 0 && rd[id].slave != s` → 阻塞该 AR（拉低 `m_arready`），直到该 id 排空；
-  - 否则放行：`rd[id].slave = s`，`cnt++`，向目标从发起 AR。
+  - 否则放行：分配内部命令缓存条目（容量 ≤ `MAX_OT`）并更新 `rd[id]`（`slave=s`，`cnt++`）；`m_arready` 仅在条目成功分配时拉高（保证不丢请求、跟踪表与已转发事务一致）。AR 随后经从侧 RR 仲裁转发。
   - 不同 `id` 互不影响 → 跨从乱序自由。
 - outstanding 上限：本主在飞读总数达 `MAX_OT` → 反压（拉低 `m_arready`）；`rd[id].cnt` 仅用于按 ID 联锁，不作为限流阈值。
-- **R 整突发回送 mux**：在“有 R 待回本主”的从之间 RR 仲裁；一旦某突发首拍被取，锁定该从直到 `RLAST`（不交织）。`RLAST` 时对应 `rd[id].cnt--`。
+- **R 整突发回送 mux**：在“有 R 待回本主”的从之间 RR 仲裁；一旦某突发首拍被取，锁定该从直到 `RLAST`（不交织）。**退休点：`rd[id].cnt--` 发生在面向主的 R 握手末拍（`m_rvalid && m_rready && m_rlast`），而非从侧接收**——确保同 ID 下一笔在数据对主可见后才解联锁。
 
 **从端口读仲裁 `axi_slv_rd`（每从一个）**
 
@@ -205,16 +216,16 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 
 **主端口写引擎 `axi_mst_wr`（每主一个）**
 
-- 维护 `wr_active_slave`、`wr_cnt`（AW 已转发但 B 未回的数量）。
+- 维护 `wr_active_slave`、`wr_cnt`（在面向主的 AW 受理时 `++`、面向主的 B 握手 `m_bvalid && m_bready` 时 `--`）。
 - **单活跃写从锁**：对 `AW(→ s)`：
   - 若 `wr_cnt > 0 && wr_active_slave != s` → 阻塞（拉低 `m_awready`），直到 `wr_cnt == 0`；
-  - 否则放行：`wr_active_slave = s`，`wr_cnt++`，转发 AW。
-- W 数据按序路由到 `wr_active_slave`，`WLAST` 推进；`B` 回送 `wr_cnt--`，归零后可切从。
+  - 否则放行：分配内部命令缓存条目（容量 ≤ `MAX_OT`），`wr_active_slave = s`，`wr_cnt++`；`m_awready` 仅在条目成功分配时拉高（不丢请求）。
+- W 数据按序路由到 `wr_active_slave`，`WLAST` 推进。**退休点：`wr_cnt--` 在面向主的 B 握手发生**；`wr_cnt==0` 后方可切从——保证同 ID 的 B 在前序 B 对主可见后才放行下一活跃从。
 - outstanding 上限：`wr_cnt` 达 `MAX_OT` → 反压。
 
 **从端口写仲裁 `axi_slv_wr`（每从一个）**
 
-- `axi_rr_arbiter` 在请求本从 AW 的各主间轮询，授予后转发 AW（ID 扩展），并把被授予的主**压入 WSRC 序 FIFO**。
+- `axi_rr_arbiter` 在请求本从 AW 的各主间轮询，授予后转发 AW（ID 扩展），并把被授予的主**压入 WSRC 序 FIFO**（深度按可达上限 `N_M*MAX_OT`，满则反压 AW 仲裁，绝不溢出）。
 - **W mux**：按 WSRC FIFO 顺序、整突发（到 `WLAST`）从队头主取 W 数据转发给真实从 → 从侧 W 序 = AW 受理序。
 - `B`（带 `{idx,id}`）→ 按 `idx` 回送对应主。
 
@@ -237,7 +248,7 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 2. **写跨从死锁** → 单活跃写从锁 + WSRC 序 FIFO 防止（§8.2 论证）。
 3. **读交织** → R mux 整突发原子化，不交织。
 4. **握手反压** → 任一通道 `VALID` 拉高后、握手前保持，且 payload 不变（AXI 握手稳定性，DUT 输出与接受两侧都守）。
-5. **复位中途** → `aresetn` 拉低即清空所有 FIFO / 计数、`*VALID` 立即撤；复位后无残留事务。
+5. **复位中途** → `aresetn` 拉低即清空所有 FIFO / 计数、`*VALID` 立即撤。**前提：`aresetn` 为全局系统复位，同拍施加于所有 AXI 端点**；否则真实从已受理事务会产生孤立 B/R（见 §14）。
 6. **突发极值** → `LEN=0`(1 拍) 与 `LEN=255`(256 拍)；WRAP 边界（透传，真实从算地址）。
 7. **窄传输** → `AxSIZE` < 全宽 + 部分 `WSTRB` 透传，互联不改数据。
 8. **同从满争用** → 4 主同拍抢 1 从，RR 公平、无饿死。
@@ -275,6 +286,8 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 - 非法地址必回 DECERR；映射地址不返回 DECERR（从模型回 OKAY 前提下）。
 - outstanding 计数不超 `MAX_OT`。
 - 复位后所有 `*VALID` 拉低。
+- 从侧响应合法性：返回 `BID/RID` 的前缀 `idx` 合法，且匹配某笔已转发到该从的在飞事务。
+- 激励合法性（监控用）：突发不跨 4KB；`AxSIZE ≤ 16B`；`WRAP` 拍数合法（§2.2）。
 
 ### 11.3 功能覆盖率（covergroup）
 
@@ -294,7 +307,16 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 ### 11.5 运行与波形分析
 
 - `make vcs SIMMODE=RTL [FSDB_NUM=n]` 跑仿真；`make cov` 出 urg 覆盖率报告；`make verdi` 看波形（FSDB）。
-- **波形读取优先用 Verdi 自带 FsdbReader 库（`libnffr` / `libnsys`）**（项目约定）：调试与离线分析以编程方式读取 `.fsdb`，并可据此写自动化波形检查脚本（如校验某接口的 VALID/READY 时序、突发拍数），作为 in-sim scoreboard/SVA 的补充。波形统一 FSDB 格式。
+- **波形统一 FSDB 格式**；读取一律用 Verdi 自带 FsdbReader 库（`libnffr` / `libnsys`）（项目约定）。人工调试用 `make verdi`；自动化检查见 §11.6。
+
+### 11.6 自动化波形检查（FsdbReader，交付项）
+
+- 用 FsdbReader（`libnffr` / `libnsys`，C/C++ 或其 Python 封装）编写**后处理脚本**，读取 `fsdb/*.fsdb`，对关键接口离线复核，作为 in-sim scoreboard / SVA 之外的独立第二信源：
+  - 握手稳定：`VALID` 拉高至握手期间 payload 不变、`VALID` 不无故撤销。
+  - 突发完整：每笔读 `RLAST` 恰在第 `ARLEN+1` 拍；每笔写 `WLAST` 与数据拍数一致。
+  - 响应配对：每个 `B/R` 可追溯到一笔在飞请求；非法地址必现 DECERR。
+  - 跨从不交织：同一主的 R 突发连续。
+- 脚本随回归运行，输出违例报告；纳入验收（§13 第 6 条）。
 
 ---
 
@@ -327,14 +349,15 @@ Full crossbar：每个主端口到每个从端口都有独立通路，支持多�
 3. `make cov` 功能覆盖率定义 bin 100%，代码覆盖率（line+cond+fsm）≥ 95%。
 4. `make dc TOP=axi_interconnect` 综合干净、10ns/100MHz 周期收敛、无 latch / 组合环。
 5. `make fm_dct TOP=axi_interconnect` RTL 与网表等价通过。
+6. FsdbReader 波形检查脚本对关键接口（握手稳定 / 突发拍数 / 响应配对 / 跨从不交织）离线复核，0 违例。
 
 ---
 
 ## 14. 假设与风险
 
-- **单从突发假设**：单笔突发不跨从边界（标准 AXI 假设，主端负责）。互联仅按起始地址选从；wholly-unmapped 由 Err 从兜底。若需检测“突发跨段”属额外特性，当前不做。
+- **不跨从段（由 AXI 4KB 规则保证）**：最大突发 = 4KB 且从段 4KB 对齐 → 合法突发不跨从，互联按起始地址选从即安全（§2.2）；wholly-unmapped 由 Err 从兜底。非法（跨 4KB）输入行为不保证，验证加断言监控。
 - **从模型行为**：仿真用从模型返回 OKAY（除 Err 路径）；真实从的 SLVERR 透传但不在覆盖目标内。
-- **读不交织的边界**：互联保证*跨从*不交织（R mux 整突发原子化）；并假设真实从在其 R 通道上*不交织*不同 ID 的读数据（每笔读突发连续返回）。若某从自身交织，互联透传、不重排——属简化版 AXI4 的从设备假设。
+- **读不交织（从端口硬约束）**：互联保证*跨从*不交织（R mux 整突发原子化）；并**要求**每个从端口在其 R 通道上不交织不同 ID 的读数据（每笔读突发连续返回）——列为从端口协议约束，验证用从模型据此构造。
 - **写吞吐取舍**：单活跃写从锁会串行化“同主跨从写”，换取防死锁与实现/验证简洁；属正确性优先的有意取舍。
 - **时序目标**：10ns/100MHz 为 0.13µm 保守起步；若后续要更高频，可能需对仲裁 / mux 关键路径插寄存器（skid buffer），届时需重跑 §13 各门。
 - **环境**：依赖 `/home/public/eda.rc` 与 §12.2 的 makefile 修正；license 可用性影响 VCS/DC/FM/SpyGlass 运行。
