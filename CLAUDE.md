@@ -1,0 +1,2 @@
+- 多用Verdi自带的FsdbReader库（libnffr/libnsys）读取波形文件。
+- RTL要写得规范，要充分lint检查。

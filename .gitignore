@@ -1,0 +1,56 @@
+# ---- Simulation (VCS) ----
+csrc/
+simv
+simv.daidir/
+*.daidir/
+ucli.key
+vc_hdrs.h
+.vcs_lib_lock
+DVEfiles/
+*.vpd
+inter.vpd
+
+# ---- Coverage ----
+*.vdb/
+urgReport/
+*.cm
+
+# ---- Waveforms / Verdi ----
+*.fsdb
+fsdb/*.fsdb
+novas.*
+novas_dump.log
+verdiLog/
+nWaveLog/
+
+# ---- Logs ----
+*.log
+log/sim/*.log
+log/spyglass/*.log
+
+# ---- SpyGlass ----
+spyglass/project/*
+spyglass/reports/*
+
+# ---- Backend: DC / Formality generated outputs ----
+backend/syn/dct/work/
+backend/syn/dct/outputs/
+backend/syn/dct/reports/
+backend/syn/dct/command.log
+backend/syn/dct/default.svf
+backend/syn/dct/inputs/*.v
+backend/syn/dct/inputs/*.sdc
+backend/syn/backup/
+backend/formality/*.log
+backend/formality/FM_WORK/
+backend/rel/*.v
+backend/rel/spyglass_rel.f
+
+# ---- Misc EDA scratch ----
+*.key
+*.rc
+*.conf
+
+# ---- Brainstorm companion / scratch ----
+.superpowers/
+.humanize/
