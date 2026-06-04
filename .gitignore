@@ -84,3 +84,7 @@ backend/syn/dct/reports/
 backend/formality/rpt_rep/
 backend/formality/*.svf
 backend/formality/FM_WORK*/
+backend/syn/dct/sub_outputs/
+backend/syn/dct/sub_worklib/
+backend/formality/sub/
+backend/formality/rpt_sub/
